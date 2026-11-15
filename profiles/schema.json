@@ -1,0 +1,120 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/annoyingprompt24/game-music-ripper/profiles/schema.json",
+  "title": "Game Music Ripper game profile",
+  "description": "Tells the ripper where one game's music lives, how to decode it and what each track is called. Paths are '/'-separated from the disc root, case-insensitive; '*' and '?' globs match across folders. Files inside containers use the container as a folder, e.g. DATA.CVM/SOUND/BGM01.ADX or BGM.AFS/0003.adx.",
+  "type": "object",
+  "required": ["title", "platform"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "title": { "type": "string", "description": "Game title as on the box." },
+    "platform": {
+      "type": "string",
+      "description": "EmuDeck roms folder name for the system.",
+      "enum": ["psx", "ps2", "psp", "ps3", "saturn", "segacd", "dreamcast", "gc", "wii", "pcenginecd", "tg-cd", "3do", "neogeocd", "pcfx", "amigacd32", "xbox", "misc"]
+    },
+    "serials": {
+      "type": "array",
+      "description": "Disc serials this profile applies to (all regions/discs that share the layout). Run `cli.py identify IMAGE` to get one. Formats: SLUS-21234, ULUS-10567, BLUS30001, GZLE01, T-36806N.",
+      "items": { "type": "string" },
+      "uniqueItems": true
+    },
+    "match_names": {
+      "type": "array",
+      "description": "Fallback: image file-name globs, for discs where no serial can be read.",
+      "items": { "type": "string" }
+    },
+    "album": { "type": "string", "description": "ALBUM tag. Defaults to the image name." },
+    "artist": { "type": "string", "description": "Default ARTIST tag (per-track artist overrides)." },
+    "notes": { "type": "string", "description": "Anything the next contributor should know: where music lives, quirks, what's missing." },
+    "contributors": { "type": "array", "items": { "type": "string" } },
+    "min_seconds": { "type": "number", "minimum": 0, "description": "Override the minimum length filter for unmapped tracks." },
+    "only_mapped": { "type": "boolean", "description": "Drop every output not listed in tracks/playlists/cdda. Set once the track list is complete." },
+    "include": {
+      "type": "array",
+      "description": "If set, ONLY these files are decoded (plus files named in tracks/txth). Use when music has unusual extensions or to skip SFX folders wholesale.",
+      "items": { "type": "string" }
+    },
+    "exclude": { "type": "array", "description": "Files never decoded on their own (still usable by playlists).", "items": { "type": "string" } },
+    "containers": {
+      "type": "array",
+      "description": "Archives to open as folders when their extension isn't auto-detected (.cvm and .afs are automatic).",
+      "items": {
+        "type": "object",
+        "required": ["match", "type"],
+        "additionalProperties": false,
+        "properties": {
+          "match": { "type": "string" },
+          "type": { "enum": ["afs", "iso", "cvm"], "description": "afs = CRI AFS; iso/cvm = ISO9660 image embedded in the file." },
+          "offset": { "type": "integer", "minimum": 0, "description": "Byte offset of the embedded ISO (auto-scanned when omitted)." }
+        }
+      }
+    },
+    "txth": {
+      "type": "array",
+      "description": "vgmstream TXTH headers for raw/headerless audio. Written beside each matching file as <name>.txth. See https://github.com/vgmstream/vgmstream/blob/master/doc/TXTH.md",
+      "items": {
+        "type": "object",
+        "required": ["match", "body"],
+        "additionalProperties": false,
+        "properties": {
+          "match": { "type": "string" },
+          "body": {
+            "oneOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }],
+            "description": "TXTH text, one command per line, e.g. [\"codec = PSX\", \"channels = 2\", \"sample_rate = 48000\", \"interleave = 0x800\", \"num_samples = data_size\"]."
+          }
+        }
+      }
+    },
+    "tracks": {
+      "type": "array",
+      "description": "Names for decoded files. A track matches a file path and, for multi-stream files, a subsong number.",
+      "items": {
+        "type": "object",
+        "required": ["match", "title"],
+        "additionalProperties": false,
+        "properties": {
+          "match": { "type": "string" },
+          "subsong": { "type": "integer", "minimum": 1, "description": "1-based subsong inside the file (see `inspect --probe`, column xN)." },
+          "title": { "type": "string" },
+          "artist": { "type": "string" },
+          "number": { "type": "integer", "minimum": 1, "description": "Track number for tags and file name." }
+        }
+      }
+    },
+    "playlists": {
+      "type": "array",
+      "description": "Songs assembled from several files/subsongs with a vgmstream TXTP (intro+loop segments, layered stems...). See https://github.com/vgmstream/vgmstream/blob/master/doc/TXTP.md",
+      "items": {
+        "type": "object",
+        "required": ["title", "files", "body"],
+        "additionalProperties": false,
+        "properties": {
+          "title": { "type": "string" },
+          "artist": { "type": "string" },
+          "number": { "type": "integer", "minimum": 1 },
+          "files": { "type": "array", "items": { "type": "string" }, "description": "Disc paths to extract beside the .txtp (original names kept)." },
+          "body": {
+            "oneOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }],
+            "description": "TXTP text referencing the extracted files by name, e.g. [\"BGM01.ADX #2\", \"BGM01.ADX #3\", \"loop_start_segment = 2\"]."
+          }
+        }
+      }
+    },
+    "cdda": {
+      "type": "array",
+      "description": "Names for Red Book CD audio tracks.",
+      "items": {
+        "type": "object",
+        "required": ["track", "title"],
+        "additionalProperties": false,
+        "properties": {
+          "track": { "type": "integer", "minimum": 1 },
+          "title": { "type": "string" },
+          "artist": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "$schema": "../../profiles/schema.json",
+  "title": "Example Racer (fictional)",
+  "platform": "ps2",
+  "serials": ["SLUS-99999"],
+  "album": "Example Racer",
+  "artist": "Example Composer",
+  "notes": "Fictional game showing every profile feature. Real profiles go in profiles/<platform>/<SERIAL>.json.",
+  "contributors": ["your-github-handle"],
+  "only_mapped": true,
+
+  "exclude": ["SOUND/SFX/*", "SOUND/VOICE/*"],
+
+  "containers": [
+    { "match": "DATA/MUSIC.PAK", "type": "afs" },
+    { "match": "DATA/STREAM.BIN", "type": "iso", "offset": 6144 }
+  ],
+
+  "txth": [
+    {
+      "match": "DATA/STREAM.BIN/BGM/*.RAW",
+      "body": [
+        "codec = PSX",
+        "channels = 2",
+        "sample_rate = 48000",
+        "interleave = 0x800",
+        "num_samples = data_size",
+        "loop_start_sample = 0",
+        "loop_end_sample = data_size"
+      ]
+    }
+  ],
+
+  "tracks": [
+    { "match": "DATA/MUSIC.PAK/0003.adx", "title": "Main Menu", "number": 1 },
+    { "match": "DATA/STREAM.BIN/BGM/CITY.RAW", "title": "City Circuit", "number": 2 },
+    { "match": "SOUND/RADIO.MUS", "subsong": 4, "title": "Licensed Song", "artist": "Some Band", "number": 3 }
+  ],
+
+  "playlists": [
+    {
+      "title": "Final Race (full)",
+      "number": 4,
+      "files": ["SOUND/BGM/FINAL_INTRO.ADX", "SOUND/BGM/FINAL_LOOP.ADX"],
+      "body": ["FINAL_INTRO.ADX", "FINAL_LOOP.ADX", "loop_start_segment = 2"]
+    }
+  ],
+
+  "cdda": [
+    { "track": 2, "title": "Attract Mode" }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "Game Music Ripper",
+  "author": "Captain",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["emudeck", "music", "emulation", "audio"],
+    "description": "Rip soundtracks from the disc images in your EmuDeck library: CD audio tracks plus streamed in-game music decoded with vgmstream.",
+    "image": ""
+  }
+}

@@ -1,0 +1,40 @@
+name: Game not ripping (profile request)
+description: A game rips no music, only SFX, or badly named tracks
+labels: ["profile-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks! The `inspect` output below is what lets someone write a profile without owning the game.
+        Please **don't attach game files or ripped audio**, just the text output.
+  - type: input
+    id: game
+    attributes: { label: Game title and region, placeholder: "Example Racer (USA)" }
+    validations: { required: true }
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options: [PS1, PS2, PSP, PS3, GameCube, Wii, Dreamcast, Saturn, Sega CD, PC Engine CD, Other]
+    validations: { required: true }
+  - type: input
+    id: format
+    attributes: { label: Image format, placeholder: ".iso / .chd / .cue+.bin / folder" }
+  - type: textarea
+    id: identify
+    attributes:
+      label: Output of `python3 cli.py identify "<image>"`
+      render: json
+    validations: { required: true }
+  - type: textarea
+    id: inspect
+    attributes:
+      label: Output of `python3 cli.py inspect "<image>" --probe`
+      description: If nothing decodes, also try `--all` so we can see every file on the disc.
+      render: text
+    validations: { required: true }
+  - type: textarea
+    id: notes
+    attributes:
+      label: What did you get vs. expect?
+      placeholder: "Only engine/ambient sounds, no licensed songs. The game has ~30 songs."

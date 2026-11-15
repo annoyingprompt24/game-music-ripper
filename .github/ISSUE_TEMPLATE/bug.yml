@@ -1,0 +1,22 @@
+name: Bug report
+description: Plugin crash, scan problem, install issue
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: What happened? }
+    validations: { required: true }
+  - type: textarea
+    id: where
+    attributes:
+      label: Output of `python3 cli.py where` and `python3 cli.py tools`
+      render: json
+  - type: textarea
+    id: log
+    attributes:
+      label: Plugin log
+      description: "~/homebrew/logs/Game Music Ripper/ (latest file)"
+      render: text
+  - type: input
+    id: versions
+    attributes: { label: SteamOS / Decky / plugin version }

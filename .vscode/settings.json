@@ -1,0 +1,12 @@
+{
+  "json.schemas": [
+    {
+      "fileMatch": ["/profiles/**/*.json", "/docs/examples/*.json", "!/profiles/schema.json"],
+      "url": "./profiles/schema.json"
+    }
+  ],
+  "python.analysis.extraPaths": ["./py_modules"],
+  "python.testing.unittestEnabled": true,
+  "python.testing.unittestArgs": ["-s", "tests", "-p", "test_*.py"],
+  "files.exclude": { "**/__pycache__": true, "node_modules": true }
+}
