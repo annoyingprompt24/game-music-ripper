@@ -9,11 +9,11 @@ Decky Loader plugin for Steam Deck / EmuDeck that extracts game music from disc 
   - `sources.py`: random-access readers (plain file, CSO)
   - `iso9660.py`: ISO9660 walker, handles raw 2352 sectors + CD-XA Form 2 raw copy
   - `nintendo.py`: GameCube FST reader, GC/Wii detection
-  - `containers.py`: magic sniffing (`sniff_ext`)
-  - `fsys.py`: `FsBase` adapters (DirFs, IsoFs, GcFs, AfsFs) + `NestedFs`, which expands .cvm/.afs and profile `containers` into virtual folders (`DATA.CVM/SOUND/X.ADX`). Add new archive formats here.
+  - `containers.py`: magic sniffing (`sniff_ext`) + index parsers (EA BIG, NFSU2 ZDIR, EA SCHl stream packs via `schl_stream_ranges`)
+  - `fsys.py`: `FsBase` adapters (DirFs, IsoFs, GcFs, AfsFs, BigFs, ZdirFs) + `NestedFs`, which expands .cvm/.afs/.big/.viv, NFSU2-style `ZDIR.BIN`+`ZZDATA<n>.BIN` packs and profile `containers` into virtual folders (`DATA.CVM/SOUND/X.ADX`, `NFSUNDER/ZDIR.BIN/0586.asf`). Containers are read in place through `SubSource`; never extract a whole archive. Add new archive formats here.
   - `discid.py`: disc serial/title detection (SYSTEM.CNF, UMD_DATA.BIN, PARAM.SFO, IP.BIN, GC header)
   - `profiles.py`: game profile loading/matching (`ProfileDB`), include/exclude/tracks/txth/containers lookups
-  - `ripper.py`: `open_disc()` → `Ripper.rip()` pipeline, candidate selection, companions, TXTH/TXTP, naming, FLAC finalize, manifest; `inspect()` + `profile_template()` for contributors
+  - `ripper.py`: `open_disc()` → `Ripper.rip()` pipeline, candidate selection, companions, TXTH/TXTP, EA SCHl pack splitting (each stream = a subsong), naming, FLAC finalize, manifest; `inspect()` + `profile_template()` for contributors
   - `library.py`: EmuDeck path discovery (`settings.sh` emulationPath) + ROM scan
   - `tools.py`: helper discovery; **always use `tools.run()`** (strips Decky's LD_LIBRARY_PATH)
 - `src/index.tsx`: Quick Access panel (@decky/ui, @decky/api `callable`)

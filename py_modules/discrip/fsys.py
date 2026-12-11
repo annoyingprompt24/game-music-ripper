@@ -2,21 +2,23 @@
 
 Every adapter yields (path, size, handle) from files() and supports
 extract(handle, dest), read_bytes(handle, n) and open_source(handle).
-Nested containers appear as folders: "DATA.CVM/SOUND/BGM01.ADX", "BGM.AFS/0003.adx".
+Nested containers appear as folders: "DATA.CVM/SOUND/BGM01.ADX", "BGM.AFS/0003.adx",
+"DATA/AUDIO/JUKEBOX.BIG/data/audio/song.asf", "NFSUNDER/ZDIR.BIN/0586.asf".
 """
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import struct
 import tempfile
 from typing import Iterator, List, Optional, Tuple
 
-from .containers import sniff_ext
+from .containers import big_entries, sniff_ext, zdir_entries
 from .iso9660 import Iso9660, SectorReader
 from .sources import FileSource
 
-AUTO_NEST_EXTS = {".cvm", ".afs"}  # opened automatically when found on a disc
+AUTO_NEST_EXTS = {".cvm", ".afs", ".big", ".viv"}  # opened automatically when found on a disc
 MAX_NEST_DEPTH = 3
 
 
@@ -176,6 +178,55 @@ class AfsFs(FsBase):
         return SubSource(self.src, handle[0], handle[1])
 
 
+class BigFs(FsBase):
+    """EA BIG archive (BIGF/BIG4): SSX, NFS, FIFA, Burnout... Keeps the stored names;
+    entries without an extension get one from their magic (SCHl -> .asf)."""
+
+    def __init__(self, src):
+        self.src = src
+        ents = big_entries(src.read_at, src.size)
+        if ents is None:
+            raise ValueError("not an EA BIG archive")
+        self.entries = ents
+
+    def files(self):
+        seen = set()
+        for name, off, size in self.entries:
+            name = name.lstrip("/")
+            if not os.path.splitext(os.path.basename(name))[1]:
+                name += sniff_ext(self.src.read_at(off, 16))
+            if name.lower() in seen:
+                continue
+            seen.add(name.lower())
+            yield name, size, (off, size)
+
+    def open_source(self, handle):
+        return SubSource(self.src, handle[0], handle[1])
+
+
+class ZdirFs(FsBase):
+    """NFS Underground 2 pack: ZDIR.BIN indexes files spread over ZZDATA<n>.BIN.
+    Names are stored only as hashes, so entries are listed by index + sniffed type."""
+
+    def __init__(self, zdir: bytes, parts: dict):
+        self.parts = parts  # part number -> source
+        self.entries = zdir_entries(zdir, {k: v.size for k, v in parts.items()})
+        if not self.entries:
+            raise ValueError("unrecognised ZDIR index")
+
+    def files(self):
+        for idx, part, off, size in self.entries:
+            ext = sniff_ext(self.parts[part].read_at(off, 16))
+            yield f"{idx:04d}{ext}", size, (part, off, size)
+
+    def open_source(self, handle):
+        part, off, size = handle
+        return SubSource(self.parts[part], off, size)
+
+
+ZZ_PART = re.compile(r"ZZDATA(\d+)\.BIN", re.I)
+
+
 def find_embedded_iso(src, max_scan: int = 0x20000) -> Optional[int]:
     """Offset of an ISO9660 image inside a file (CRI CVM wraps one after its header)."""
     for off in range(0, max_scan, 0x800):
@@ -208,6 +259,8 @@ class NestedFs(FsBase):
         try:
             if kind == "afs" or (kind == "auto" and head == b"AFS\x00"):
                 return AfsFs(src)
+            if kind == "big" or (kind == "auto" and head in (b"BIGF", b"BIG4")):
+                return BigFs(src)
             if kind in ("iso", "cvm", "auto"):
                 off = rule.get("offset") if rule and "offset" in rule else find_embedded_iso(src)
                 if off is not None:
@@ -225,20 +278,52 @@ class NestedFs(FsBase):
             return True
         return os.path.splitext(path)[1].lower() in AUTO_NEST_EXTS
 
+    def _open_zdir(self, path: str, handle, siblings: dict) -> Optional[FsBase]:
+        """ZDIR.BIN + ZZDATA<n>.BIN in the same folder (NFS Underground 2)."""
+        parts = {}
+        for name, (_, h) in siblings.items():
+            m = ZZ_PART.fullmatch(name)
+            if m:
+                src = self.base.open_source(h)
+                if src is None:
+                    self.warnings.append(f"{path}: pack parts can't be read in place on raw-sector images")
+                    return None
+                parts[int(m.group(1))] = src
+        if not parts:
+            return None
+        try:
+            return ZdirFs(self.base.read_bytes(handle, 16 << 20), parts)
+        except ValueError as e:
+            self.warnings.append(f"{path}: {e}")
+            return None
+
+    def _add_nested(self, out: list, full: str, inner: FsBase):
+        nested = NestedFs(inner, self.work, self.profile, self.warnings,
+                          self.depth + 1, prefix=f"{full}/")
+        self._owned.append(nested)
+        for ip, isz, ih in nested.files():
+            out.append((ip, isz, ("n", nested, ih)))
+
     def files(self):
         if self._cache is None:
+            base = list(self.base.files())
+            by_dir: dict = {}
+            for path, size, handle in base:
+                d, name = os.path.split(path)
+                by_dir.setdefault(d.lower(), {})[name.upper()] = (path, handle)
             out = []
-            for path, size, handle in self.base.files():
+            for path, size, handle in base:
                 full = f"{self.prefix}{path}"
                 out.append((full, size, ("b", handle)))
-                if self._is_container(full):
+                d, name = os.path.split(path)
+                if name.upper() == "ZDIR.BIN" and self.depth < MAX_NEST_DEPTH:
+                    inner = self._open_zdir(full, handle, by_dir[d.lower()])
+                    if inner is not None:
+                        self._add_nested(out, full, inner)
+                elif self._is_container(full):
                     inner = self._open_inner(full, handle)
                     if inner is not None:
-                        nested = NestedFs(inner, self.work, self.profile, self.warnings,
-                                          self.depth + 1, prefix=f"{full}/")
-                        self._owned.append(nested)
-                        for ip, isz, ih in nested.files():
-                            out.append((ip, isz, ("n", nested, ih)))
+                        self._add_nested(out, full, inner)
             self._cache = out
         return iter(self._cache)
 

@@ -18,6 +18,7 @@ from dataclasses import dataclass, field, asdict
 from typing import Callable, List, Optional, Tuple
 
 from . import tools
+from .containers import schl_stream_ranges
 from .cuesheet import Track, parse_cue, parse_gdi
 from .discid import DiscInfo, identify_fs, parse_ip_bin
 from .fsys import DirFs, FsBase, GcFs, IsoFs, NestedFs
@@ -220,6 +221,39 @@ def vgmstream_decode(src: str, out_dir: str, opts: RipOptions, min_seconds: floa
             tail = f[len(stem) + 2: -4]
             out.append((os.path.join(out_dir, f), max(1, int(tail)) if tail.isdigit() else 1))
     return out
+
+
+def split_schl_pack(local: str) -> Optional[List[str]]:
+    """EA files holding several back-to-back SCHl streams (NFSU2's soundtrack,
+    speech banks) are cut into one .asf per stream beside the original.
+    Returns the part paths in order, or None for anything that isn't a pack."""
+    try:
+        with open(local, "rb") as fh:
+            if fh.read(4) != b"SCHl":
+                return None
+
+            def read_at(off, n):
+                fh.seek(off)
+                return fh.read(n)
+            ranges = schl_stream_ranges(read_at, os.path.getsize(local))
+            if len(ranges) < 2:
+                return None
+            stem = os.path.splitext(local)[0]
+            parts = []
+            for k, (off, n) in enumerate(ranges, 1):
+                part = f"{stem}~{k:03d}.asf"
+                with open(part, "wb") as out:
+                    fh.seek(off)
+                    while n > 0:
+                        chunk = fh.read(min(n, 1 << 20))
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        n -= len(chunk)
+                parts.append(part)
+            return parts
+    except OSError:
+        return None
 
 
 # ---------------------------------------------------------------- disc opening
@@ -537,14 +571,21 @@ class Ripper:
                 res.warnings.append(f"extract failed {path}: {e}")
                 shutil.rmtree(ex_dir, ignore_errors=True)
                 continue
-            for wav, sub in vgmstream_decode(local, dec_dir, self.o, min_s):
-                self._check()
-                mapped = profile.track_for(path, sub) if profile else None
-                if mapped is None and wav_seconds(wav) < min_s:
-                    os.remove(wav)
-                    continue
-                label = os.path.splitext(path)[0].replace("/", " - ") + (f" ({sub})" if sub > 1 else "")
-                emit(wav, mapped["title"] if mapped else label, mapped, label)
+            # An EA SCHl pack decodes stream by stream; stream k counts as subsong k.
+            parts = split_schl_pack(local)
+            inputs = [(p, k) for k, p in enumerate(parts, 1)] if parts else [(local, None)]
+            for inp, part_no in inputs:
+                for wav, sub in vgmstream_decode(inp, dec_dir, self.o, min_s):
+                    self._check()
+                    sub = part_no or sub
+                    mapped = profile.track_for(path, sub) if profile else None
+                    if mapped is None and wav_seconds(wav) < min_s:
+                        os.remove(wav)
+                        continue
+                    label = os.path.splitext(path)[0].replace("/", " - ") + (f" ({sub})" if sub > 1 else "")
+                    emit(wav, mapped["title"] if mapped else label, mapped, label)
+                if inp != local:
+                    os.remove(inp)
             shutil.rmtree(ex_dir, ignore_errors=True)
 
         # Profile playlists: TXTP files that stitch segments/layers into songs
@@ -628,11 +669,13 @@ def inspect(image: str, opts: RipOptions, probe: bool = False, all_files: bool =
                     if txth:
                         with open(local + ".txth", "w") as fh:
                             fh.write(txth)
-                    info = vgmstream_probe(local)
+                    parts = split_schl_pack(local)
+                    info = vgmstream_probe(parts[0] if parts else local)
                     if info:
                         entry.update(codec=info.get("encoding"), format=info.get("metadataSource"),
                                      seconds=round(probe_seconds(info), 1),
-                                     subsongs=int((info.get("streamInfo") or {}).get("total") or 1) or 1,
+                                     subsongs=len(parts) if parts else
+                                     int((info.get("streamInfo") or {}).get("total") or 1) or 1,
                                      channels=info.get("channels"), rate=info.get("sampleRate"))
                     else:
                         entry["decodable"] = False

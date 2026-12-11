@@ -95,7 +95,7 @@ The full spec with descriptions is in [`profiles/schema.json`](profiles/schema.j
 | `match_names` | File-name globs, for discs with no readable serial |
 | `album`, `artist`, `contributors`, `notes` | Tags and documentation |
 | `include` / `exclude` | Globs on disc paths. With `include`, **only** those files (plus ones named in `tracks`/`txth`) are decoded |
-| `containers` | Open extra archives as folders: `afs`, or `iso`/`cvm` with an optional `offset` |
+| `containers` | Open extra archives as folders: `afs`, `big` (EA BIG), or `iso`/`cvm` with an optional `offset` |
 | `txth` | [vgmstream TXTH](https://github.com/vgmstream/vgmstream/blob/master/doc/TXTH.md) text for raw audio, written as `<file>.txth` next to each match |
 | `tracks` | `match` + optional `subsong` → `title`, `artist`, `number` |
 | `playlists` | [vgmstream TXTP](https://github.com/vgmstream/vgmstream/blob/master/doc/TXTP.md) songs built from several files or subsongs |

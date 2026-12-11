@@ -39,14 +39,14 @@
     "exclude": { "type": "array", "description": "Files never decoded on their own (still usable by playlists).", "items": { "type": "string" } },
     "containers": {
       "type": "array",
-      "description": "Archives to open as folders when their extension isn't auto-detected (.cvm and .afs are automatic).",
+      "description": "Archives to open as folders when their extension isn't auto-detected (.cvm, .afs, .big and .viv are automatic).",
       "items": {
         "type": "object",
         "required": ["match", "type"],
         "additionalProperties": false,
         "properties": {
           "match": { "type": "string" },
-          "type": { "enum": ["afs", "iso", "cvm"], "description": "afs = CRI AFS; iso/cvm = ISO9660 image embedded in the file." },
+          "type": { "enum": ["afs", "iso", "cvm", "big"], "description": "afs = CRI AFS; iso/cvm = ISO9660 image embedded in the file; big = EA BIG archive (BIGF/BIG4)." },
           "offset": { "type": "integer", "minimum": 0, "description": "Byte offset of the embedded ISO (auto-scanned when omitted)." }
         }
       }
