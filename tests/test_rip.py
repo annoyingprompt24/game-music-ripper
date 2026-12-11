@@ -4,6 +4,7 @@ Run:  python3 -m unittest discover -s tests -v
 Needs: pycdlib (test-only) and vgmstream-cli on PATH or in bin/ for stream tests.
 """
 import io
+import json
 import math
 import os
 import struct
@@ -17,9 +18,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "py_modules"))
 
 from discrip import library, tools  # noqa: E402
+from discrip.containers import big_entries, schl_stream_ranges, zdir_entries  # noqa: E402
 from discrip.cuesheet import parse_cue  # noqa: E402
 from discrip.iso9660 import Iso9660, SectorReader, detect_layout  # noqa: E402
-from discrip.ripper import RipOptions, Ripper, already_ripped  # noqa: E402
+from discrip.ripper import RipOptions, Ripper, already_ripped, inspect  # noqa: E402
 from discrip.sources import open_source  # noqa: E402
 
 HAVE_VGM = tools.find_vgmstream() is not None
@@ -56,6 +58,56 @@ def afs_bytes(blobs):
         cur += len(b) + pad
     head = b"AFS\x00" + struct.pack("<I", count) + table
     return head + b"\x00" * (off - len(head)) + body
+
+
+def schl_bytes(seconds, freq=440.0, rate=22050):
+    """Minimal EA SCHl stream (PC, 16-bit PCM stereo) that vgmstream's ea_schl reader opens."""
+    n = int(seconds * rate)
+    hdr = (b"PT\x00\x00" + bytes([0x06, 1, 0x65, 0xFD, 0x82, 1, 2, 0x84, 4]) + struct.pack(">I", rate)
+           + bytes([0x85, 4]) + struct.pack(">I", n) + bytes([0xA0, 1, 0x08, 0xFF]))
+    hdr += b"\x00" * ((-len(hdr)) % 4)
+    pcm = pcm_sine(seconds, freq, rate)
+    blk = 16384
+    nblocks = (len(pcm) + blk - 1) // blk
+    out = b"SCHl" + struct.pack("<I", 8 + len(hdr)) + hdr + b"SCCl" + struct.pack("<II", 12, nblocks)
+    for b in range(nblocks):
+        chunk = pcm[b * blk:(b + 1) * blk]
+        out += b"SCDl" + struct.pack("<II", 12 + len(chunk), len(chunk) // 4) + chunk
+    return out + b"SCEl" + struct.pack("<I", 8)
+
+
+def schl_pack(*streams, align=0x80):
+    """Back-to-back SCHl streams padded to `align`, like NFSU2's soundtrack file."""
+    out = b""
+    for st in streams:
+        out += st + b"\x00" * ((-len(st)) % align)
+    return out
+
+
+def big_bytes(entries):
+    """EA BIGF archive: big-endian (offset, size, name) table, data 16-byte aligned."""
+    names = list(entries)
+    hsize = 16 + sum(8 + len(n) + 1 for n in names)
+    off = (hsize + 15) & ~15
+    table, body, cur = b"", b"", off
+    for n in names:
+        data = entries[n]
+        table += struct.pack(">II", cur, len(data)) + n.encode() + b"\x00"
+        pad = (-len(data)) % 16
+        body += data + b"\x00" * pad
+        cur += len(data) + pad
+    head = b"BIGF" + struct.pack("<I", cur) + struct.pack(">II", len(names), hsize) + table
+    return head + b"\x00" * (off - len(head)) + body
+
+
+def zz_pack(blobs):
+    """NFSU2-style ZDIR.BIN index + one ZZDATA0.BIN holding blobs at 2048-byte sectors."""
+    zdir, data = b"", b""
+    for i, b in enumerate(blobs):
+        sec = len(data) // 2048
+        zdir += struct.pack("<6I", 0x1000 + i, 0, sec, sec, len(b), 0)
+        data += b + b"\x00" * ((-len(b)) % 2048)
+    return zdir, data
 
 
 def make_iso(files):
@@ -253,6 +305,68 @@ class RipTests(unittest.TestCase):
             fh.write(make_gamecube({"bgm_field.wav": wav_bytes(6, 250), "opening.bnr": b"\x00" * 8192}))
         res = Ripper(self.opts()).rip(path, "gc")
         self.assertEqual(len(res.stream_tracks), 1, res.warnings)
+
+    # ---- EA formats
+    def test_big_entries(self):
+        blob = big_bytes({"data\\audio\\song": b"A" * 100, "data\\x.ssh": b"B" * 50})
+        ents = big_entries(lambda o, n: blob[o:o + n], len(blob))
+        self.assertEqual([(n, s) for n, _, s in ents], [("data/audio/song", 100), ("data/x.ssh", 50)])
+        self.assertEqual(blob[ents[0][1]:ents[0][1] + 100], b"A" * 100)
+        self.assertIsNone(big_entries(lambda o, n: b"\x00" * n, 4096))
+
+    def test_schl_stream_ranges(self):
+        a, b = schl_bytes(0.5), schl_bytes(0.3, 660)
+        blob = schl_pack(a, b) + b"\x00" * 300
+        ranges = schl_stream_ranges(lambda o, n: blob[o:o + n], len(blob))
+        self.assertEqual(ranges, [(0, len(a)), (len(a) + (-len(a)) % 0x80, len(b))])
+        single = schl_bytes(0.2)
+        self.assertEqual(len(schl_stream_ranges(lambda o, n: single[o:o + n], len(single))), 1)
+
+    def test_zdir_entries(self):
+        rec = lambda part, sec, size: struct.pack("<6I", 0x1234, part, sec, 0, size, 0)
+        zdir = rec(0, 1, 100) + rec(1, 0, 5000) + rec(1, 10, 99999) + rec(7, 0, 10)
+        self.assertEqual(zdir_entries(zdir, {0: 4096, 1: 8192}), [(0, 0, 2048, 100), (1, 1, 0, 5000)])
+        self.assertEqual(zdir_entries(b"\x00" * 25, {0: 4096}), [])
+
+    def _ea_disc(self):
+        """PS2 disc with an EA BIG (one song, one short clip, one model) and an NFSU2-style
+        pack whose second file is three SCHl streams back to back (two songs + a clip)."""
+        big = big_bytes({"data\\audio\\jukesong": schl_bytes(6, 330),
+                         "data\\audio\\blip": schl_bytes(1, 500),
+                         "data\\models\\car.geo": b"\x01\x02" * 4000})
+        zdir, zz0 = zz_pack([b"\x07" * 5000, schl_pack(schl_bytes(6, 220), schl_bytes(7, 260), schl_bytes(1, 300))])
+        iso = make_iso({"SYSTEM.CNF": b"BOOT2 = cdrom0:\\SLES_999.99;1\r\n",
+                        "DATA/AUDIO/JUKEBOX.BIG": big, "GAME/ZDIR.BIN": zdir, "GAME/ZZDATA0.BIN": zz0})
+        ps2 = os.path.join(self.roms, "ps2")
+        os.makedirs(ps2)
+        path = os.path.join(ps2, "EA Game.iso")
+        with open(path, "wb") as fh:
+            fh.write(iso)
+        return path
+
+    @unittest.skipUnless(HAVE_VGM, "vgmstream-cli not available")
+    def test_rip_ea_big_zdir_and_schl_pack(self):
+        path = self._ea_disc()
+        res = Ripper(self.opts()).rip(path, "ps2")
+        labels = sorted(os.path.splitext(os.path.basename(p))[0] for p in res.stream_tracks)
+        self.assertEqual(labels, [
+            "DATA - AUDIO - JUKEBOX.BIG - data - audio - jukesong",
+            "GAME - ZDIR.BIN - 0001",
+            "GAME - ZDIR.BIN - 0001 (2)",
+        ], res.warnings)
+
+    @unittest.skipUnless(HAVE_VGM, "vgmstream-cli not available")
+    def test_schl_pack_streams_map_as_subsongs(self):
+        path = self._ea_disc()
+        prof = os.path.join(self.d, "ea.json")
+        with open(prof, "w") as fh:
+            json.dump({"title": "EA Game", "platform": "ps2", "only_mapped": True, "tracks": [
+                {"match": "GAME/ZDIR.BIN/0001.asf", "subsong": 2, "title": "Second Song", "number": 1}]}, fh)
+        res = Ripper(self.opts(profile_path=prof)).rip(path, "ps2")
+        self.assertEqual([os.path.basename(p) for p in res.stream_tracks], ["01 - Second Song.flac"], res.warnings)
+        report = inspect(path, self.opts(), probe=True)
+        pack = next(f for f in report["files"] if f["path"] == "GAME/ZDIR.BIN/0001.asf")
+        self.assertEqual(pack["subsongs"], 3)
 
     def test_emulation_path_from_settings(self):
         cfg = os.path.join(self.d, ".config", "EmuDeck")
