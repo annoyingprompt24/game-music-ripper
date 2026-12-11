@@ -363,7 +363,9 @@ class RipTests(unittest.TestCase):
             json.dump({"title": "EA Game", "platform": "ps2", "only_mapped": True, "tracks": [
                 {"match": "GAME/ZDIR.BIN/0001.asf", "subsong": 2, "title": "Second Song", "number": 1}]}, fh)
         res = Ripper(self.opts(profile_path=prof)).rip(path, "ps2")
-        self.assertEqual([os.path.basename(p) for p in res.stream_tracks], ["01 - Second Song.flac"], res.warnings)
+        # .flac or .wav depending on whether an encoder is installed (CI has none)
+        names = [os.path.splitext(os.path.basename(p))[0] for p in res.stream_tracks]
+        self.assertEqual(names, ["01 - Second Song"], res.warnings)
         report = inspect(path, self.opts(), probe=True)
         pack = next(f for f in report["files"] if f["path"] == "GAME/ZDIR.BIN/0001.asf")
         self.assertEqual(pack["subsongs"], 3)
